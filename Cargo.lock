@@ -2614,6 +2614,7 @@ dependencies = [
  "libcrux-hmac-drbg",
  "libcrux-sha2",
  "libcrux-traits",
+ "ml-dsa",
  "openmls_memory_storage",
  "openmls_traits",
  "rand",

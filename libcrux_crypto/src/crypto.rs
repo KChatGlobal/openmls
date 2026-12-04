@@ -68,6 +68,9 @@ impl OpenMlsCrypto for CryptoProvider {
 
         match ciphersuite.signature_algorithm() {
             SignatureScheme::ED25519 => Ok(()),
+            // KCHAT: ML-DSA-87 for the full-PQ ciphersuites.
+            #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
+            SignatureScheme::MLDSA87 => Ok(()),
             _ => Err(CryptoError::UnsupportedCiphersuite),
         }?;
 
@@ -91,6 +94,9 @@ impl OpenMlsCrypto for CryptoProvider {
             Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519,
             #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
             Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519,
+            // KCHAT: full-PQ ciphersuite (ML-KEM-1024 + ML-DSA-87).
+            #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
+            Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87,
             // TODO: enable
             //Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256,
         ]
@@ -237,6 +243,15 @@ impl OpenMlsCrypto for CryptoProvider {
     }
 
     fn signature_key_gen(&self, alg: SignatureScheme) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
+        if matches!(alg, SignatureScheme::MLDSA87) {
+            // KCHAT: the seed comes from the provider's DRBG so that reseed
+            // failures are propagated, as for Ed25519 below.
+            let mut seed = ml_dsa::Seed::default();
+            self.fill_random(&mut seed)?;
+            return Ok(mldsa87::key_pair_from_seed(&seed));
+        }
+
         if !matches!(alg, SignatureScheme::ED25519) {
             return Err(CryptoError::UnsupportedSignatureScheme);
         }
@@ -273,6 +288,11 @@ impl OpenMlsCrypto for CryptoProvider {
         pk: &[u8],
         signature: &[u8],
     ) -> Result<(), CryptoError> {
+        #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
+        if matches!(alg, SignatureScheme::MLDSA87) {
+            return mldsa87::verify(data, pk, signature);
+        }
+
         if !matches!(alg, SignatureScheme::ED25519) {
             return Err(CryptoError::UnsupportedSignatureScheme);
         }
@@ -287,6 +307,11 @@ impl OpenMlsCrypto for CryptoProvider {
     }
 
     fn sign(&self, alg: SignatureScheme, data: &[u8], key: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
+        if matches!(alg, SignatureScheme::MLDSA87) {
+            return mldsa87::sign(data, key);
+        }
+
         if !matches!(alg, SignatureScheme::ED25519) {
             return Err(CryptoError::UnsupportedSignatureScheme);
         }
@@ -635,5 +660,39 @@ mod tests {
                 "{ciphersuite:?}: hpke round trip"
             );
         }
+    }
+}
+
+/// KCHAT: ML-DSA-87 using the `ml-dsa` crate. Private keys are the 32-byte
+/// seed and public keys the encoded verifying key, matching
+/// `openmls_basic_credential` and `openmls_rust_crypto`.
+#[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
+mod mldsa87 {
+    use ml_dsa::{Keypair, MlDsa87, Signer, Verifier};
+    use openmls_traits::types::CryptoError;
+
+    pub(super) fn key_pair_from_seed(seed: &ml_dsa::Seed) -> (Vec<u8>, Vec<u8>) {
+        let sk = ml_dsa::SigningKey::<MlDsa87>::from_seed(seed);
+        let pk = sk.verifying_key().encode().to_vec();
+        (seed.to_vec(), pk)
+    }
+
+    pub(super) fn sign(data: &[u8], key: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let seed: &ml_dsa::Seed = key.try_into().map_err(|_| CryptoError::InvalidLength)?;
+        let sk = ml_dsa::SigningKey::<MlDsa87>::from_seed(seed);
+        Ok(sk.sign(data).encode().to_vec())
+    }
+
+    pub(super) fn verify(data: &[u8], pk: &[u8], signature: &[u8]) -> Result<(), CryptoError> {
+        let encoded_key: &ml_dsa::EncodedVerifyingKey<MlDsa87> =
+            pk.try_into().map_err(|_| CryptoError::InvalidLength)?;
+        let encoded_signature: &ml_dsa::EncodedSignature<MlDsa87> = signature
+            .try_into()
+            .map_err(|_| CryptoError::InvalidLength)?;
+        let key = ml_dsa::VerifyingKey::<MlDsa87>::decode(encoded_key);
+        let signature = ml_dsa::Signature::<MlDsa87>::decode(encoded_signature)
+            .ok_or(CryptoError::InvalidSignature)?;
+        key.verify(data, &signature)
+            .map_err(|_| CryptoError::InvalidSignature)
     }
 }

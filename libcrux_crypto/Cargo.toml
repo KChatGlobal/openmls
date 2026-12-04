@@ -35,6 +35,11 @@ hpke-rs-libcrux = { version = "0.7" }
 fpe = { version = "0.6", optional = true }
 aes = { version = "0.8", optional = true }
 
+# KCHAT: ML-DSA signatures for the PQ ciphersuites. Same crate and key
+# encoding (32-byte seed) as `openmls_basic_credential` and
+# `openmls_rust_crypto`, so keys and signatures are interchangeable.
+ml-dsa = { version = "0.1.0", optional = true }
+
 [features]
 extensions-draft = [
     "openmls_traits/extensions-draft",
@@ -43,6 +48,9 @@ extensions-draft = [
 draft-ietf-mls-pq-ciphersuites = [
     "openmls_traits/draft-ietf-mls-pq-ciphersuites",
     "openmls_memory_storage/draft-ietf-mls-pq-ciphersuites",
+    "dep:ml-dsa",
+    # KCHAT: ML-KEM-768/1024 HPKE is gated behind this feature in hpke-rs.
+    "hpke-rs-libcrux/draft-connolly-cfrg-hpke-mlkem",
 ]
 virtual-clients-draft = [
     "extensions-draft",
